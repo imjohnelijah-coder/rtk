@@ -236,11 +236,29 @@ fn opencode_plugin_survives_malformed_claude_md_block() {
     );
 }
 
+/// Whether a 0o555 directory actually refuses writes here. Root (or any process with
+/// CAP_DAC_OVERRIDE, as in many containers and CI images) bypasses mode bits, so tests
+/// that rely on a read-only directory to force a failure can't run meaningfully.
+fn read_only_dirs_are_enforced() -> bool {
+    use std::os::unix::fs::PermissionsExt;
+
+    let probe = tempfile::tempdir().unwrap();
+    std::fs::set_permissions(probe.path(), std::fs::Permissions::from_mode(0o555)).unwrap();
+    let enforced = std::fs::write(probe.path().join("probe"), b"").is_err();
+    std::fs::set_permissions(probe.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
+    enforced
+}
+
 /// Regression #4413: a read-only `~/.claude` aborts the Claude side at the
 /// RTK.md write, but the OpenCode plugin must already be in place.
 #[test]
 fn opencode_plugin_survives_read_only_claude_dir() {
     use std::os::unix::fs::PermissionsExt;
+
+    if !read_only_dirs_are_enforced() {
+        eprintln!("skipping: read-only directories are not enforced (running as root?)");
+        return;
+    }
 
     let home = tempfile::tempdir().unwrap();
     let claude_dir = home.path().join(".claude");
@@ -273,6 +291,11 @@ fn opencode_plugin_survives_read_only_claude_dir() {
 #[test]
 fn claude_setup_survives_opencode_install_failure() {
     use std::os::unix::fs::PermissionsExt;
+
+    if !read_only_dirs_are_enforced() {
+        eprintln!("skipping: read-only directories are not enforced (running as root?)");
+        return;
+    }
 
     let home = tempfile::tempdir().unwrap();
     let opencode_dir = home.path().join(".config").join("opencode");
